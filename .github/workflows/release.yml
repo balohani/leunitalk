@@ -48,13 +48,25 @@ jobs:
         run: |
           python -m pip install --upgrade pyinstaller
           python -m PyInstaller --noconfirm --clean --onefile --windowed --name LeuniTalk --icon assets/leuni.ico --add-data "assets/leuni.ico;." --add-data "addon;addon" --add-data "extension;extension" app/app.py
+      - name: 크롬 웹스토어용 확장 zip 만들기
+        if: steps.ver.outputs.exists == '0'
+        shell: python
+        run: |
+          import os, zipfile
+          v = open("VERSION", encoding="utf-8").read().strip()
+          os.makedirs("dist", exist_ok=True)
+          with zipfile.ZipFile(f"dist/leunitalk-chrome-{v}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for f in sorted(os.listdir("extension")):
+                  z.write(os.path.join("extension", f), f)  # manifest.json 이 zip 맨 위에 오게
       - name: 릴리스 업로드
         if: steps.ver.outputs.exists == '0'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
           name: 르니톡 v${{ steps.ver.outputs.v }}
-          files: dist/LeuniTalk.exe
+          files: |
+            dist/LeuniTalk.exe
+            dist/leunitalk-chrome-*.zip
           prerelease: ${{ steps.ver.outputs.pre == 'true' }}
           body_path: NOTES.md  # 프로그램 업데이트 창에 보이는 설명 (사용자용)
           generate_release_notes: true

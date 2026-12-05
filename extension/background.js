@@ -1,18 +1,48 @@
 // 르니톡 확장 백그라운드
 // - 숲 탭(content.js)의 요청을 받아 내 PC의 르니톡 프로그램에서 새 메시지를 가져온다.
-// - 르니톡 프로그램이 새 버전이면(확장 파일도 같이 갱신됨) 확장을 스스로 다시 로드한다.
+// - 르니톡 프로그램이 새 버전이면 확장도 맞춰서 업데이트한다.
+//   깃허브 설치본: 프로그램이 확장 파일을 갱신 → 스스로 다시 로드
+//   웹스토어 설치본: 웹스토어에 바로 업데이트 확인 → 새 버전이 있으면 받아서 바로 적용
 const SOOP_URLS = ["https://play.sooplive.co.kr/*", "https://play.sooplive.com/*"];
 
+// "1.0.11.2" 같은 버전 비교: a 가 b 보다 새 버전이면 true
+function newer(a, b) {
+  const x = String(a || "").split(".").map((n) => parseInt(n, 10) || 0);
+  const y = String(b || "").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  }
+  return false;
+}
+
+const STORE_CHECK_EVERY = 10 * 60 * 1000; // 웹스토어에 새 버전 있는지 직접 물어보는 간격 (10분)
+
 async function maybeReload(serverVersion) {
-  // 크롬 웹스토어에서 설치한 확장(update_url 있음)은 크롬이 알아서 업데이트하니 스스로 다시 로드하지 않음
-  if (chrome.runtime.getManifest().update_url) return;
   const mine = chrome.runtime.getManifest().version;
   if (!serverVersion || serverVersion === mine) return;
+  if (chrome.runtime.getManifest().update_url) {
+    // 크롬 웹스토어 설치본: 크롬은 몇 시간에 한 번만 업데이트를 확인함.
+    // PC 프로그램이 더 새 버전이면 바로 웹스토어에 물어봐서, 심사가 끝난 새 버전이 있으면 곧바로 받아 적용함.
+    if (!newer(serverVersion, mine)) return;
+    const { storeCheckedAt = 0 } = await chrome.storage.local.get("storeCheckedAt");
+    if (Date.now() - storeCheckedAt < STORE_CHECK_EVERY) return;
+    await chrome.storage.local.set({ storeCheckedAt: Date.now() });
+    try {
+      chrome.runtime.requestUpdateCheck((st) => {
+        if (st === "update_available") chrome.runtime.reload();
+      });
+    } catch (e) {}
+    return;
+  }
+  // 깃허브(압축 해제) 설치본: PC 프로그램이 확장 파일을 같이 갱신해 두므로 스스로 다시 로드
   const { reloadedFor } = await chrome.storage.local.get("reloadedFor");
   if (reloadedFor === serverVersion) return; // 같은 버전으로 한 번만 시도 (무한 재시작 방지)
   await chrome.storage.local.set({ reloadedFor: serverVersion });
   chrome.runtime.reload();
 }
+
+// 웹스토어가 새 버전을 내려받아 두면 크롬은 원래 브라우저를 다시 켤 때 적용함 → 바로 적용
+chrome.runtime.onUpdateAvailable.addListener(() => chrome.runtime.reload());
 
 // 방송 미니창: 보던 방송 탭을 작은 팝업 창(제목줄만 있는 창)으로 옮긴다. 위치/맨 위 고정은 PC 프로그램이 맞춤.
 // 끌 때는 탭을 다시 옮기지 않고(팝업 창 탭은 크롬 규칙상 못 옮김 → 옮기려면 새로고침+광고) 그 창을 크게 키워
@@ -104,7 +134,9 @@ chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
       try {
         const r = await fetch("http://127.0.0.1:17777/poll?bj=" + encodeURIComponent(req.bj || "") +
           "&nick=" + encodeURIComponent((req.nick || "").slice(0, 40)) + "&live=" + (req.live ? 1 : 0) +
-          "&pip=" + (popup ? 1 : 0) + (popup && Array.isArray(req.ui) ? "&ui=" + req.ui.join(",") : ""), { cache: "no-store" });
+          "&pip=" + (popup ? 1 : 0) + (popup && Array.isArray(req.ui) ? "&ui=" + req.ui.join(",") : "") +
+          "&ev=" + encodeURIComponent(chrome.runtime.getManifest().version) +
+          "&store=" + (chrome.runtime.getManifest().update_url ? 1 : 0), { cache: "no-store" });
         const d = await r.json();
         if (tab && d.navigate && /^[a-z0-9_]+$/i.test(d.navigate)) {
           sendResponse({ ok: true, messages: [], pipMode: popup });

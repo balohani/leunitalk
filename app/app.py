@@ -838,6 +838,13 @@ class Handler(BaseHTTPRequestHandler):
             now = time.time()
             status["ext_last"] = now
             status["ext_bj"] = bj
+            ev = (qs.get("ev", [""])[0] or "").strip()  # 확장 버전 (1.0.11 이전 확장은 안 보냄)
+            if ev:
+                status["ext_version"] = ev
+                if qs.get("store", ["0"])[0] == "1" and _ver(ev) < _ver(VERSION):
+                    # 웹스토어 설치본은 웹스토어 심사가 끝나야 새 버전이 내려옴 → 그동안은 옛 확장으로 동작
+                    toast(f"크롬 확장은 아직 {ev} 버전이에요. 웹스토어에 새 버전이 올라오면 자동으로 바뀌어요",
+                          "info", key="ext_old", every=3 * 3600)
             if bj:
                 tabs[bj] = now
                 if nick:
