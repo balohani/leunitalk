@@ -15,3 +15,4 @@
 - `addon/SoopBridge/` 와우 애드온
 - `extension/` 크롬 확장
 - 새 버전 배포: `VERSION` 파일 숫자를 올려서 main 에 push → GitHub Actions가 exe를 빌드해 릴리스(v버전)에 올림
+- 크롬 웹스토어: 정식판(세 자리 버전)이면 같은 작업이 확장 zip을 웹스토어에 올리고 심사 제출까지 함 (저장소 시크릿 `CWS_SA_KEY`, `CWS_PUBLISHER_ID`, `CWS_EXTENSION_ID` 필요, 없으면 건너뜀). 테스트판은 안 올림.

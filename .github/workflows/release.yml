@@ -70,3 +70,48 @@ jobs:
           prerelease: ${{ steps.ver.outputs.pre == 'true' }}
           body_path: NOTES.md  # 프로그램 업데이트 창에 보이는 설명 (사용자용)
           generate_release_notes: true
+      - name: 크롬 웹스토어에 자동 업로드·심사 제출 (정식판만)
+        # 테스트판(네 자리 버전)은 웹스토어에 안 올림. 시크릿 3개가 없으면 건너뜀.
+        if: steps.ver.outputs.exists == '0' && steps.ver.outputs.pre == 'false'
+        shell: python
+        env:
+          CWS_SA_KEY: ${{ secrets.CWS_SA_KEY }}
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+        run: |
+          import json, os, subprocess, sys, time
+          key, pub, ext = (os.environ.get(k, "").strip() for k in ("CWS_SA_KEY", "CWS_PUBLISHER_ID", "CWS_EXTENSION_ID"))
+          if not (key and pub and ext):
+              print("::notice::웹스토어 시크릿이 없어서 자동 업로드를 건너뜀 (zip은 릴리스에 올라감)")
+              sys.exit(0)
+          subprocess.run([sys.executable, "-m", "pip", "install", "-q", "google-auth", "requests"], check=True)
+          import requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          cred = service_account.Credentials.from_service_account_info(
+              json.loads(key), scopes=["https://www.googleapis.com/auth/chromewebstore"])
+          cred.refresh(Request())
+          h = {"Authorization": "Bearer " + cred.token}
+          v = open("VERSION", encoding="utf-8").read().strip()
+          base = f"https://chromewebstore.googleapis.com/v2/publishers/{pub}/items/{ext}"
+          with open(f"dist/leunitalk-chrome-{v}.zip", "rb") as fz:
+              r = requests.post(f"https://chromewebstore.googleapis.com/upload/v2/publishers/{pub}/items/{ext}:upload",
+                                headers=h, data=fz.read(), timeout=300)
+          print("업로드 응답:", r.status_code, r.text[:800])
+          r.raise_for_status()
+          state = r.json().get("uploadState")
+          for _ in range(60):  # 처리 중이면 최대 5분 기다림
+              if "PROGRESS" not in str(state or ""):
+                  break
+              time.sleep(5)
+              st = requests.get(base + ":fetchStatus", headers=h, timeout=60)
+              print("상태:", st.status_code, st.text[:500])
+              js = st.json()
+              state = js.get("lastAsyncUploadState") or js.get("uploadState") or state
+          if "FAIL" in str(state or "") or "PROGRESS" in str(state or ""):
+              print(f"::error::웹스토어 업로드 실패 ({state}). 개발자 대시보드에서 확인해 줘")
+              sys.exit(1)
+          r = requests.post(base + ":publish", headers=h, timeout=120)
+          print("심사 제출 응답:", r.status_code, r.text[:800])
+          r.raise_for_status()
+          print("::notice::웹스토어에 " + v + " 업로드·심사 제출 완료. 심사가 끝나면 사용자 확장이 자동으로 바뀜")
