@@ -1,0 +1,75 @@
+# 크롬 웹스토어 연결 테스트 (손으로만 실행: Actions → 웹스토어 연결 테스트 → Run workflow)
+# - 확인만: 키·게시자 ID·항목 ID가 맞는지 웹스토어 상태만 읽어 봄 (아무것도 안 바뀜)
+# - 업로드까지: 지금 VERSION 으로 확장 zip을 올려서 '초안'만 만듦. 심사 제출(게시)은 안 함
+name: 웹스토어 연결 테스트
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "테스트 방법"
+        type: choice
+        options: ["확인만", "업로드까지 (심사 제출 안 함)"]
+        default: "확인만"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 웹스토어 테스트
+        shell: python
+        env:
+          CWS_SA_KEY: ${{ secrets.CWS_SA_KEY }}
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          import io, json, os, subprocess, sys, zipfile
+          key, pub, ext = (os.environ.get(k, "").strip() for k in ("CWS_SA_KEY", "CWS_PUBLISHER_ID", "CWS_EXTENSION_ID"))
+          missing = [n for n, v in (("CWS_SA_KEY", key), ("CWS_PUBLISHER_ID", pub), ("CWS_EXTENSION_ID", ext)) if not v]
+          if missing:
+              print("::error::시크릿이 비어 있어: " + ", ".join(missing)); sys.exit(1)
+          try:
+              info = json.loads(key)
+          except Exception:
+              print("::error::CWS_SA_KEY 가 JSON 형식이 아니야. JSON 파일 내용을 { 부터 } 까지 전부 붙여넣었는지 확인해 줘"); sys.exit(1)
+          print("서비스 계정:", info.get("client_email"))
+          subprocess.run([sys.executable, "-m", "pip", "install", "-q", "google-auth", "requests"], check=True)
+          import requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+          cred = service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/chromewebstore"])
+          try:
+              cred.refresh(Request())
+          except Exception as e:
+              print("::error::구글 토큰 발급 실패 (키가 잘못됐거나 지워졌을 수 있어): " + str(e)); sys.exit(1)
+          h = {"Authorization": "Bearer " + cred.token}
+          base = f"https://chromewebstore.googleapis.com/v2/publishers/{pub}/items/{ext}"
+          r = requests.get(base + ":fetchStatus", headers=h, timeout=60)
+          print("상태 확인:", r.status_code, r.text[:1500])
+          if r.status_code == 403:
+              print("::error::권한 없음 — 웹스토어 대시보드 설정에 서비스 계정 이메일을 넣었는지, 게시자 ID가 맞는지 확인해 줘"); sys.exit(1)
+          if r.status_code == 404:
+              print("::error::항목을 못 찾음 — CWS_EXTENSION_ID(32글자)나 CWS_PUBLISHER_ID 가 맞는지 확인해 줘"); sys.exit(1)
+          r.raise_for_status()
+          print("::notice::연결 성공! 키·게시자 ID·항목 ID 모두 정상")
+          if not os.environ.get("MODE", "").startswith("업로드"):
+              sys.exit(0)
+          v = open("VERSION", encoding="utf-8").read().strip()
+          m = json.load(open("extension/manifest.json", encoding="utf-8")); m["version"] = v
+          buf = io.BytesIO()
+          with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+              for f in sorted(os.listdir("extension")):
+                  if f == "manifest.json":
+                      z.writestr(f, json.dumps(m, ensure_ascii=False, indent=2))
+                  else:
+                      z.write(os.path.join("extension", f), f)
+          r = requests.post(f"https://chromewebstore.googleapis.com/upload/v2/publishers/{pub}/items/{ext}:upload",
+                            headers=h, data=buf.getvalue(), timeout=300)
+          print("업로드 응답:", r.status_code, r.text[:1500])
+          r.raise_for_status()
+          print(f"::notice::{v} 버전을 초안으로 올렸어. 심사 제출은 안 했으니 사용자한테는 아무 변화 없음")
