@@ -621,6 +621,26 @@ def _q(v):
     return min(range(4), key=lambda i: abs(LEVELS[i] - v))
 
 
+def is_wow_process(hwnd):
+    """창을 띄운 프로그램이 와우(Wow*.exe)인지"""
+    try:
+        k = ctypes.windll.kernel32
+        pid = wintypes.DWORD()
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        h = k.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            buf = ctypes.create_unicode_buffer(1024); n = wintypes.DWORD(1024)
+            if not k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                return False
+            return os.path.basename(buf.value).lower().startswith("wow")
+        finally:
+            k.CloseHandle(h)
+    except Exception:
+        return False
+
+
 class Screen:
     def __init__(self):
         self.u = ctypes.windll.user32
@@ -644,9 +664,11 @@ class Screen:
             title = ctypes.create_unicode_buffer(256)
             u.GetWindowTextW(hwnd, title, 256)
             t = title.value
-            if cls.value.startswith("GxWindowClass") or "Warcraft" in t or "워크래프트" in t:
-                if "와우숲채팅" not in t and "cmd" not in t.lower():
-                    found.append((hwnd, t, cls.value))
+            if cls.value.startswith("GxWindowClass"):
+                found.append((hwnd, t, cls.value))
+            elif t.strip() in ("World of Warcraft", "월드 오브 워크래프트") and is_wow_process(hwnd):
+                # 제목만 보고 찾으면 '월드 오브 워크래프트 인벤' 같은 크롬 탭도 와우로 잘못 앎 → 제목이 딱 맞고 와우 실행 파일일 때만
+                found.append((hwnd, t, cls.value))
             return True
 
         u.EnumWindows(EnumProc(cb), 0)
