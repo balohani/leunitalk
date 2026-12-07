@@ -440,6 +440,8 @@ def pip_loop():
     u = ctypes.windll.user32
     HWND_TOPMOST, HWND_NOTOPMOST = wintypes.HWND(-1), wintypes.HWND(-2)
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE = 0x0010, 0x0002, 0x0001
+    u.WindowFromPoint.argtypes = [wintypes.POINT]; u.WindowFromPoint.restype = wintypes.HWND
+    u.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]; u.GetAncestor.restype = wintypes.HWND
     pip_hwnd = None
     placed = None   # 프로그램이 마지막으로 놓은 창의 실제 자리 (사람이 옮겼는지 비교용)
     asked = None    # 프로그램이 마지막으로 요청한 자리 (크롬이 최소 크기로 바꿔 놓아도 다시 요청하지 않게)
@@ -514,7 +516,15 @@ def pip_loop():
                 release()
                 pip_hwnd = hwnd
             rx, ry, rw, rh = rect
-            front = u.GetForegroundWindow() in (status["wow_hwnd"], hwnd)
+            fg = u.GetForegroundWindow()
+            front = fg in (status["wow_hwnd"], hwnd)
+            if rw < 200 or rh < 150 or u.IsIconic(status["wow_hwnd"]):
+                # 와우가 최소화됐거나(알탭) 크기를 제대로 못 읽음 → 이 값으로 옮기면 창이 엉뚱한 데로 감. 그대로 둠
+                if topmost:
+                    u.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+                    topmost = False
+                user_grab = False
+                continue
             mouse_down = bool(u.GetAsyncKeyState(0x01) & 0x8000)
             now_r = wrect(hwnd)
             if mouse_down and placed:
@@ -523,7 +533,9 @@ def pip_loop():
                 il, it, ir, ib = insets(hwnd)
                 inside = x - 10 <= pt.x <= x + w + 10 and y - 10 <= pt.y <= y + h + 10
                 in_video = x + il + 4 <= pt.x <= x + w - ir - 4 and y + it + 4 <= pt.y <= y + h - ib - 4
-                if inside and not in_video:
+                # 다른 창이 미니창을 덮고 있을 때 그 창을 클릭한 건 미니창을 잡은 게 아님
+                under = u.GetAncestor(u.WindowFromPoint(pt), 2) or 0  # GA_ROOT
+                if inside and not in_video and (under == hwnd or fg == hwnd):
                     user_grab = True  # 사람이 미니창 제목줄/테두리를 잡았음 (영상 부분 클릭은 아님)
             if placed and now_r != placed and not mouse_down and not user_grab:
                 # 사람이 잡지 않았는데 바뀜 (미니창을 끄면서 확장이 창을 키운 경우 등) → 기억하지 않음
@@ -545,6 +557,12 @@ def pip_loop():
                 user_grab = False
             if mouse_down:
                 continue  # 옮기는 중에는 건드리지 않음
+            if not front:
+                # 와우 밖에서 다른 걸 하는 동안에는 자리/크기를 건드리지 않음 (맨 위 고정만 풂)
+                if topmost:
+                    u.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+                    topmost = False
+                continue
             if u.IsZoomed(hwnd) or u.IsIconic(hwnd):
                 # 최대화/최소화된 창은 크기를 못 바꿈 → 보통 창으로 (포커스는 안 가져감)
                 u.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
