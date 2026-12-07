@@ -1,6 +1,8 @@
 # 크롬 웹스토어 연결 테스트 (손으로만 실행: Actions → 웹스토어 연결 테스트 → Run workflow)
 # - 확인만: 키·게시자 ID·항목 ID가 맞는지 웹스토어 상태만 읽어 봄 (아무것도 안 바뀜)
 # - 업로드까지: 지금 VERSION 으로 확장 zip을 올려서 '초안'만 만듦. 심사 제출(게시)은 안 함
+# - 업로드 + 심사 제출: 릴리스 작업의 웹스토어 단계가 실패했을 때 손으로 마무리용.
+#   이미 같은 버전 초안이 올라가 있으면 업로드는 건너뛰고 심사 제출만 함
 name: 웹스토어 연결 테스트
 on:
   workflow_dispatch:
@@ -8,7 +10,7 @@ on:
       mode:
         description: "테스트 방법"
         type: choice
-        options: ["확인만", "업로드까지 (심사 제출 안 함)"]
+        options: ["확인만", "업로드까지 (심사 제출 안 함)", "업로드 + 심사 제출"]
         default: "확인만"
 permissions:
   contents: read
@@ -71,5 +73,24 @@ jobs:
           r = requests.post(f"https://chromewebstore.googleapis.com/upload/v2/publishers/{pub}/items/{ext}:upload",
                             headers=h, data=buf.getvalue(), timeout=300)
           print("업로드 응답:", r.status_code, r.text[:1500])
+          submit = "심사 제출" in os.environ.get("MODE", "") and "안 함" not in os.environ.get("MODE", "")
+          if r.status_code >= 400:
+              if submit and "version" in r.text.lower():
+                  print(f"::notice::{v} 버전은 이미 올라가 있는 것 같아서 업로드는 건너뛰고 심사 제출만 해")
+              else:
+                  r.raise_for_status()
+          if not submit:
+              print(f"::notice::{v} 버전을 초안으로 올렸어. 심사 제출은 안 했으니 사용자한테는 아무 변화 없음")
+              sys.exit(0)
+          import time
+          for _ in range(60):  # 업로드 처리 중이면 최대 5분 기다림
+              js = requests.get(base + ":fetchStatus", headers=h, timeout=60).json()
+              state = str(js.get("lastAsyncUploadState") or js.get("uploadState") or "")
+              if "PROGRESS" not in state:
+                  break
+              time.sleep(5)
+          print("상태:", json.dumps(js, ensure_ascii=False)[:1500])
+          r = requests.post(base + ":publish", headers=h, timeout=120)
+          print("심사 제출 응답:", r.status_code, r.text[:1500])
           r.raise_for_status()
-          print(f"::notice::{v} 버전을 초안으로 올렸어. 심사 제출은 안 했으니 사용자한테는 아무 변화 없음")
+          print(f"::notice::{v} 심사 제출 완료. 심사가 끝나면 사용자 확장이 자동으로 바뀜")

@@ -9,6 +9,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      PYTHONIOENCODING: utf-8  # 윈도우 러너 파이썬 기본 출력(cp1252)은 한글을 못 찍어서 print 에서 멈춤 → UTF-8 로
     steps:
       - uses: actions/checkout@v4
       - name: 버전 읽기
