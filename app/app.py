@@ -215,6 +215,30 @@ def write_addon_target():
         log(f"애드온에 방송 정보 쓰기 실패: {e}")
 
 
+def check_connect(bj, t0, wait=15):
+    """와우에서 방송을 바꾼 뒤 실제로 연결됐는지 확인해서, 됐으면 됐다고, 안 됐으면 왜 안 됐는지 와우 위에 알림"""
+    while time.time() - t0 < wait:
+        time.sleep(0.5)
+        if target_bj() != bj:
+            return  # 그새 다른 방송으로 또 바꿈
+        if status.get("ext_target_last", 0) > t0 and status["live_known"] == bj:
+            if status["target_live"]:
+                toast(f"{target_label(bj)} 방송에 연결했어요 (방송 중)", "ok")
+            else:
+                toast(f"{target_label(bj)} 방송에 연결했지만 지금 방송이 꺼져 있어요. 켜지면 채팅이 가요", "warn")
+            return
+    if target_bj() != bj:
+        return
+    now = time.time()
+    if now - status.get("ext_last", 0) > 10:
+        why = "크롬 확장과 연결이 안 돼요. 크롬이 켜져 있는지, 르니톡 확장이 켜져 있는지 확인해 주세요"
+    elif now - tabs.get(bj, 0) > 10:
+        why = f"크롬에 {target_label(bj)} 방송 탭이 안 열렸어요. 크롬에서 그 방송을 직접 열어 주세요"
+    else:
+        why = f"{target_label(bj)} 방송 탭이 응답이 없어요. 방송 탭을 새로고침해 주세요"
+    toast("연결 실패: " + why, "warn")
+
+
 def open_broadcast(bj):
     url = f"https://play.sooplive.co.kr/{bj}"
     try:
@@ -246,7 +270,8 @@ def set_target(text, source, open_tab=True):
     write_addon_target()
     log(f"연결할 방송: {target_label(bj)}  ({source})")
     if source == "와우에서":
-        toast(f"{target_label(bj)} 방송에 연결했어요", "ok")
+        toast(f"{target_label(bj)} 방송에 연결하는 중…", "info")
+        threading.Thread(target=check_connect, args=(bj, time.time()), daemon=True).start()
     now = time.time()
     if old != bj and now - status["pip_seen"] < 3:
         # 미니창으로 보던 중에 방송을 바꾸면, 새 방송 탭도 미니창으로

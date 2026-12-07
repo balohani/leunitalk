@@ -110,32 +110,16 @@ local function targetName(t)
     return t.id
 end
 
--- PC 프로그램이 Target.lua 에 적어 준 방송 상태 (접속//reload 때 읽음): notfound / live / off
-local function appStatus()
-    local st = SoopBridge_AppStatus
-    if type(st) ~= "table" or not st.state or st.state == "" then return nil end
-    return st
-end
-
+-- 방송 중/꺼짐 같은 상태는 여기 표시하지 않음: 애드온은 접속//reload 때만 프로그램 정보를 읽을 수 있어서
+-- 표시가 그 시점에 굳어 버림. 상태와 연결 결과는 PC 프로그램이 와우 화면 위 알림으로 바로바로 알려 줌.
 local function updateTitle()
     if not titleText then return end
-    local t = db.target
-    local name = targetName(t)
-    local st = appStatus()
+    local name = targetName(db.target)
     local s = "|cffc39bf5르니톡|r  "
-    local newer = t and t.pending and st and (t.t or 0) > (st.t or 0)  -- 상태 파일보다 나중에 와우에서 다시 요청함
-    if st and st.state == "notfound" and not newer then
-        s = s .. "|cffff9933'" .. (st.q or "") .. "' 방송을 못 찾았어요 (클릭)|r"
-    elseif not name then
+    if not name then
         s = s .. "|cffff9933방송 선택 (클릭)|r"
-    elseif t.pending then
-        s = s .. "|cffffffff" .. name .. "|r |cff888888방송 연결 요청함|r"
-    elseif st and st.state == "off" then
-        s = s .. "|cffffffff" .. name .. "|r |cffff9933방송 꺼짐|r"
-    elseif st and st.state == "live" then
-        s = s .. "|cffffffff" .. name .. "|r |cff33ff66방송 중|r"
     else
-        s = s .. "|cffffffff" .. name .. "|r |cff888888방송|r"
+        s = s .. "|cffffffff" .. name .. "|r"
     end
     titleText:SetText(s)
     if targetBtn then targetBtn:SetWidth(titleText:GetStringWidth() + 4) end
@@ -150,7 +134,7 @@ local function requestTarget(q)
     local show = id or q
     db.target = { id = show, nick = id and "" or q, t = time(), pending = true }
     sendControl("\001T" .. q)
-    if history then history:AddMessage("|cffc39bf5방송 연결 요청:|r " .. show .. " |cff888888(PC 프로그램 창에서 결과 확인)|r") end
+    if history then history:AddMessage("|cffc39bf5방송 연결 요청:|r " .. show .. " |cff888888(결과는 화면 위 알림으로 떠요)|r") end
     updateTitle()
 end
 
